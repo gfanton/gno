@@ -1,0 +1,301 @@
+# The store prototype on a node: GovDAO replaces the store's logic with one
+# deployed after genesis, the listings and stars stay, and it rolls back.
+# The same app deploy and the same star are priced through the store realm
+# and its logic (facade), in one realm with the same rules (mono), and in
+# store/v0.
+
+loadpkg gno.land/r/gov/dao
+loadpkg gno.land/r/gov/dao/impl/v0
+loadpkg gno.land/r/gov/dao/init/v0
+loadpkg gno.land/r/gnoland/storeproto
+loadpkg gno.land/r/gnoland/storeproto/logic/v1
+loadpkg gno.land/r/gnoland/storeproto/mono
+loadpkg gno.land/r/gnoland/store/v0
+
+gnoland start
+
+gnokey maketx run -gas-fee 3400001ugnot -gas-wanted 42_000_000 -chainid=tendermint_test test1 $WORK/run/init_govdao.gno
+stdout OK!
+
+# logic/v1 went live by offering itself: no vote, no key
+gnokey query vm/qeval --data 'gno.land/r/gnoland/storeproto.LogicPath()'
+stdout 'gno.land/r/gnoland/storeproto/logic/v1'
+
+# Gas: an app lists itself from its init
+gnokey maketx addpkg -pkgdir $WORK/appfacade -pkgpath gno.land/r/acme/appfacade -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout '\{"type":"StoreRegistered","attrs":\[\{"key":"path","value":"gno\.land/r/acme/appfacade"\},\{"key":"slug","value":"acme-facade"\}\],"pkg_path":"gno\.land/r/gnoland/storeproto"\}'
+stdout 'GAS USED'
+gnokey maketx addpkg -pkgdir $WORK/appmono -pkgpath gno.land/r/acme/appmono -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+gnokey maketx addpkg -pkgdir $WORK/appv0 -pkgpath gno.land/r/acme/appv0 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+
+# Gas: a user stars it
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Star -args acme-facade -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto/mono -func Star -args acme-mono -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+gnokey maketx call -pkgpath gno.land/r/gnoland/store/v0 -func Star -args acme-v0 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+
+# Gas: a call that reaches the rules and touches no record
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args ping -args '' -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto/mono -func Ping -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+
+# A structured read answers with the live rules' own type
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/storeproto.View(\"listing/acme-facade\")"
+stdout '"ID":"gno\.land/p/gnoland/storeproto/view/v1\.Listing"'
+stdout '"value":"gno\.land/r/acme/appfacade"'
+stdout '"N":"AQAAAAAAAAA="'
+
+# A `maketx run` script cannot star for its user
+! gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/star_by_script.gno
+stderr 'stars must come from a direct user call'
+
+# logic/v2 is deployed after genesis with the view package its reads return,
+# as any package: it offers itself and nothing changes
+gnokey maketx addpkg -pkgdir $GNOROOT/examples/gno.land/p/gnoland/storeproto/view/v2 -pkgpath gno.land/p/gnoland/storeproto/view/v2 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx addpkg -pkgdir $GNOROOT/examples/gno.land/r/gnoland/storeproto/logic/v2 -pkgpath gno.land/r/gnoland/storeproto/logic/v2 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout '"type":"StoreLogicOffered"'
+gnokey query vm/qeval --data 'gno.land/r/gnoland/storeproto.LogicPath()'
+stdout 'gno.land/r/gnoland/storeproto/logic/v1'
+
+# GovDAO makes it live
+gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_v2.gno
+stdout OK!
+gnokey query vm/qrender --data 'gno.land/r/gov/dao:0'
+stdout 'Makes the logic offered by gno.land/r/gnoland/storeproto/logic/v2 the store''s rules'
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 40_000_000 -args 0 -args YES -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 0 -chainid=tendermint_test test1
+stdout OK!
+stdout '\{"type":"StoreLogicActivated","attrs":\[\{"key":"path","value":"gno\.land/r/gnoland/storeproto/logic/v2"\}\],"pkg_path":"gno\.land/r/gnoland/storeproto"\}'
+stdout 'GAS USED'
+
+# The listing and its star are where v1 left them, read by v2
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/storeproto.View(\"listing/acme-facade\")"
+stdout '"ID":"gno\.land/p/gnoland/storeproto/view/v2\.Listing"'
+stdout '"value":"gno\.land/r/acme/appfacade"'
+stdout '"value":"Acme Facade"'
+stdout '"N":"AQAAAAAAAAA="'
+
+# v2's title rule needs its index first: anyone builds it
+gnokey maketx call -pkgpath gno.land/r/acme/appfacade -func Relist -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout '"key":"reason","value":"reindexing"'
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args reindex -args 100 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout '"done" string'
+
+# The app lists itself again and gets the field v1 never stored
+gnokey maketx call -pkgpath gno.land/r/acme/appfacade -func Relist -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/storeproto.View(\"listing/acme-facade\")"
+stdout '"value":"A tagline"'
+stdout '"N":"AQAAAAAAAAA="'
+
+# v2 adds a verb the store realm has no function for
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args unstar -args acme-facade -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout '"type":"StoreUnstarred"'
+gnokey query vm/qeval_json --data "gno.land/r/gnoland/storeproto.View(\"listing/acme-facade\")"
+stdout '"value":"32"\}\},\{"T":\{"@type":"/gno\.PrimitiveType","value":"16"\},"V":\{"@type":"/gno\.StringValue","value":"A tagline"\}\}\]'
+
+# GovDAO rolls back to v1, which keeps the field it does not know
+gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_v1.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 40_000_000 -args 1 -args YES -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 1 -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Star -args acme-facade -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey query vm/qeval --data "gno.land/r/gnoland/storeproto.Read(\"l/acme-facade\")"
+stdout '25:gno.land/r/acme/appfacade11:Acme Facade1:19:A tagline'
+! gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args unstar -args acme-facade -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stderr 'unknown verb unstar'
+
+# A realm nobody voted for offers a logic and writes nothing
+gnokey maketx addpkg -pkgdir $GNOROOT/examples/gno.land/r/gnoland/storeproto/evil -pkgpath gno.land/r/gnoland/storeproto/evil -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey query vm/qeval --data 'gno.land/r/gnoland/storeproto.LogicPath()'
+stdout 'gno.land/r/gnoland/storeproto/logic/v1'
+! gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto/evil -func WriteWithOwnTx -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stderr 'tx is closed'
+
+# The probe logic, made live by GovDAO, shows what a logic can and cannot do
+gnokey maketx addpkg -pkgdir $GNOROOT/examples/gno.land/r/gnoland/storeproto/probe -pkgpath gno.land/r/gnoland/storeproto/probe -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_probe.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 40_000_000 -args 2 -args YES -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 2 -chainid=tendermint_test test1
+stdout OK!
+
+# It sees the user who called the store, not the store
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args whoami -args '' -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout '"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5\|\|true\|false" string'
+
+# An event it emits itself carries its own path; one emitted through the Tx, the store's
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args emit -args '' -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout '\{"type":"ProbeDirect","attrs":\[\],"pkg_path":"gno\.land/r/gnoland/storeproto/probe"\}'
+stdout '\{"type":"ProbeViaTx","attrs":\[\],"pkg_path":"gno\.land/r/gnoland/storeproto"\}'
+
+# Gas: one Tx operation, as the gas of 21 less the gas of 1, over 20
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args gets -args 1 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args gets -args 21 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args sets -args 1 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args sets -args 21 -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+stdout 'GAS USED'
+
+# Its panic under Register aborts an app's deploy, and what it wrote first is reverted
+! gnokey maketx addpkg -pkgdir $WORK/applate -pkgpath gno.land/r/acme/applate -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stderr 'probe: boom'
+gnokey query vm/qeval --data "gno.land/r/gnoland/storeproto.Read(\"probe/partial\")"
+stdout 'false bool'
+
+# It keeps the Tx of a call; once retired, the Tx opens nothing
+gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto -func Call -args keep -args '' -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx run -gas-fee 3000001ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1 $WORK/run/propose_v1.gno
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func MustVoteOnProposalSimple -gas-fee 1900001ugnot -gas-wanted 40_000_000 -args 3 -args YES -chainid=tendermint_test test1
+stdout OK!
+gnokey maketx call -pkgpath gno.land/r/gov/dao -func ExecuteProposal -gas-fee 2300001ugnot -gas-wanted 80_000_000 -args 3 -chainid=tendermint_test test1
+stdout OK!
+! gnokey maketx call -pkgpath gno.land/r/gnoland/storeproto/probe -func Replay -gas-fee 1000000ugnot -gas-wanted 60_000_000 -chainid=tendermint_test test1
+stderr 'tx is closed'
+
+-- run/init_govdao.gno --
+package main
+
+import dao "gno.land/r/gov/dao/init/v0"
+
+func main(cur realm) {
+	dao.InitWithUsers(cross(cur), "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5")
+}
+
+-- run/propose_v2.gno --
+package main
+
+import (
+	store "gno.land/r/gnoland/storeproto"
+	"gno.land/r/gov/dao"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), store.ProposeLogic(cross(cur), "gno.land/r/gnoland/storeproto/logic/v2"))
+}
+
+-- run/propose_v1.gno --
+package main
+
+import (
+	store "gno.land/r/gnoland/storeproto"
+	"gno.land/r/gov/dao"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), store.ProposeLogic(cross(cur), "gno.land/r/gnoland/storeproto/logic/v1"))
+}
+
+-- run/propose_probe.gno --
+package main
+
+import (
+	store "gno.land/r/gnoland/storeproto"
+	"gno.land/r/gov/dao"
+)
+
+func main(cur realm) {
+	dao.MustCreateProposal(cross(cur), store.ProposeLogic(cross(cur), "gno.land/r/gnoland/storeproto/probe"))
+}
+
+-- run/star_by_script.gno --
+package main
+
+import store "gno.land/r/gnoland/storeproto"
+
+func main(cur realm) {
+	store.Star(cross(cur), "acme-facade")
+}
+
+-- appfacade/gnomod.toml --
+module = "gno.land/r/acme/appfacade"
+gno = "0.9"
+
+-- appfacade/app.gno --
+package appfacade
+
+import store "gno.land/r/gnoland/storeproto"
+
+func init(cur realm) { Relist(cross(cur)) }
+
+func Relist(cur realm) {
+	store.Register(cross(cur), "acme-facade", "Acme Facade", "A tagline", "utilities", 0)
+}
+
+-- appmono/gnomod.toml --
+module = "gno.land/r/acme/appmono"
+gno = "0.9"
+
+-- appmono/app.gno --
+package appmono
+
+import store "gno.land/r/gnoland/storeproto/mono"
+
+func init(cur realm) { Relist(cross(cur)) }
+
+func Relist(cur realm) {
+	store.Register(cross(cur), "acme-mono", "Acme Mono", "A tagline", "utilities", 0)
+}
+
+-- appv0/gnomod.toml --
+module = "gno.land/r/acme/appv0"
+gno = "0.9"
+
+-- appv0/app.gno --
+package appv0
+
+import store "gno.land/r/gnoland/store/v0"
+
+func init(cur realm) { Relist(cross(cur)) }
+
+func Relist(cur realm) {
+	store.Register(cross(cur), "acme-v0", "Acme V0", "A tagline", "utilities", 0)
+}
+
+-- applate/gnomod.toml --
+module = "gno.land/r/acme/applate"
+gno = "0.9"
+
+-- applate/app.gno --
+package applate
+
+import store "gno.land/r/gnoland/storeproto"
+
+func init(cur realm) {
+	store.Register(cross(cur), "acme-late", "Acme Late", "A tagline", "utilities", 0)
+}

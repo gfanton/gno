@@ -1,0 +1,2 @@
+module = "gno.land/r/gnoland/storeproto/tests"
+gno = "0.9"
